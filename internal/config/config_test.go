@@ -36,6 +36,12 @@ func TestExampleFileKeepsPersonalChatID(t *testing.T) {
 	if err := cfg.RequireAPI(); err == nil {
 		t.Fatal("placeholder credentials must be rejected")
 	}
+	if cfg.VisionEnabled() {
+		t.Fatal("example placeholders must not enable vision")
+	}
+	if cfg.Vision.APIKey != "YOUR_API_KEY" || cfg.Vision.Model != "YOUR_MODEL" || cfg.Vision.BaseURL != "" {
+		t.Fatalf("vision placeholders %+v", cfg.Vision)
+	}
 }
 
 func TestPositiveIDIsNotRewrittenToChannel(t *testing.T) {
@@ -103,5 +109,68 @@ func TestUnknownFieldAndBadProxy(t *testing.T) {
 	}
 	if _, err := Load(path); err == nil {
 		t.Fatal("negative topic")
+	}
+}
+
+func TestVisionConfigOptional(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	old := `{"api_id": 1, "api_hash": "abc", "chat_id": 424242, "timezone": "UTC"}`
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.VisionEnabled() || cfg.ChatID != 424242 {
+		t.Fatalf("old config %+v enabled %v", cfg.Vision, cfg.VisionEnabled())
+	}
+
+	partial := `{"chat_id": 1, "timezone": "UTC", "vision": {"base_url": "http://127.0.0.1:9/v1", "api_key": "YOUR_API_KEY", "model": "demo"}}`
+	if err := os.WriteFile(path, []byte(partial), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Fatal("partial vision")
+	}
+
+	unknown := `{"chat_id": 1, "timezone": "UTC", "vision": {"base_url": "", "api_key": "", "model": "", "extra": 1}}`
+	if err := os.WriteFile(path, []byte(unknown), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Fatal("unknown vision field")
+	}
+
+	full := `{
+	  "chat_id": 1,
+	  "timezone": "UTC",
+	  "vision": {
+	    "base_url": "http://127.0.0.1:9/v1",
+	    "api_key": "sk-test-vision-key-0123456789",
+	    "model": "demo-vision",
+	    "detail": "low"
+	  }
+	}`
+	if err := os.WriteFile(path, []byte(full), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.VisionEnabled() || cfg.Vision.Model != "demo-vision" || cfg.Vision.Detail != "low" {
+		t.Fatalf("%+v", cfg.Vision)
+	}
+	if cfg.Vision.MaxTokens != 400 || cfg.Vision.TimeoutSeconds != 90 || cfg.Vision.Prompt == "" {
+		t.Fatalf("defaults %+v", cfg.Vision)
+	}
+	badDetail := `{"chat_id": 1, "timezone": "UTC", "vision": {"base_url": "http://127.0.0.1:9/v1", "api_key": "sk-test-vision-key-0123456789", "model": "demo", "detail": "huge"}}`
+	if err := os.WriteFile(path, []byte(badDetail), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Fatal("bad detail")
 	}
 }

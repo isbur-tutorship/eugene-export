@@ -1,6 +1,7 @@
 const app = document.querySelector("#app");
 const notice = document.querySelector("#notice");
 const syncButton = document.querySelector("#sync");
+const describeButton = document.querySelector("#describe");
 let loaded = [];
 let total = 0;
 
@@ -53,8 +54,9 @@ function importBar() {
 
 function attachmentHTML(att) {
   if (att.media_id) {
-    const alt = esc(att.file_name || att.kind || "изображение");
-    return `<img src="/api/media/${att.media_id}" alt="${alt}">`;
+    const alt = esc(att.description || att.file_name || att.kind || "изображение");
+    const caption = att.description ? `<p class="caption">${esc(att.description)}</p>` : "";
+    return `<img src="/api/media/${att.media_id}" alt="${alt}">${caption}`;
   }
   if (att.absent) {
     const name = att.file_name ? ` ${esc(att.file_name)}` : "";
@@ -148,7 +150,9 @@ function bindImport() {
     showNotice("Импорт…");
     try {
       const report = await api("/api/import", { method: "POST", body });
-      showNotice(`Импорт: новых ${report.added}, изображений ${report.attached}, без файла ${report.absent}.`);
+      const described = report.described ? `, описаний ${report.described}` : "";
+      const failed = report.describe_failed ? `, без описания ${report.describe_failed}` : "";
+      showNotice(`Импорт: новых ${report.added}, изображений ${report.attached}, без файла ${report.absent}${described}${failed}.`);
       renderFeed(true);
     } catch (error) {
       showNotice(error.message);
@@ -173,6 +177,7 @@ async function renderStatus() {
       <section class="panel">
         <h2>Архив</h2>
         <p>сообщений ${status.counts.messages} · файлов изображений ${status.counts.media} · без файла ${status.counts.absent}</p>
+        <p class="muted">${status.vision_enabled ? "Модель для описаний картинок настроена." : "Модель для описаний не настроена: лента работает без описаний."}</p>
         <p class="muted">${esc(session)}. Файл сессии: ${status.session_file ? "есть" : "нет"}.</p>
       </section>
       <section class="panel">
@@ -191,8 +196,13 @@ async function renderStatus() {
   }
 }
 
+function lockActions(locked) {
+  syncButton.disabled = locked;
+  describeButton.disabled = locked;
+}
+
 syncButton.addEventListener("click", async () => {
-  syncButton.disabled = true;
+  lockActions(true);
   showNotice("Синхронизация…");
   try {
     const data = await api("/api/sync", { method: "POST" });
@@ -200,7 +210,26 @@ syncButton.addEventListener("click", async () => {
   } catch (error) {
     showNotice(error.message);
   } finally {
-    syncButton.disabled = false;
+    lockActions(false);
+    route();
+  }
+});
+
+describeButton.addEventListener("click", async () => {
+  lockActions(true);
+  showNotice("Описание картинок…");
+  try {
+    const data = await api("/api/describe", { method: "POST" });
+    if (!data.enabled) {
+      const pending = data.missing ? ` Без описания: ${data.missing}.` : "";
+      showNotice("Модель не настроена: описания не запрашивались." + pending);
+    } else {
+      showNotice(`Описано ${data.described ?? 0}, не удалось ${data.failed ?? 0}.`);
+    }
+  } catch (error) {
+    showNotice(error.message);
+  } finally {
+    lockActions(false);
     route();
   }
 });

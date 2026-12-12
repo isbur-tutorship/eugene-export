@@ -33,7 +33,7 @@ func TestArchiveShellHasNoVacancySelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := string(js)
-	for _, needle := range []string{"/api/sync", "/api/import", "/api/media/"} {
+	for _, needle := range []string{"/api/sync", "/api/import", "/api/media/", "/api/describe"} {
 		if !strings.Contains(body, needle) {
 			t.Fatalf("shell missing %q", needle)
 		}
@@ -53,5 +53,8 @@ func TestArchiveShellHasNoVacancySelection(t *testing.T) {
 	}
 	if !strings.Contains(page, "Синхронизировать") {
 		t.Fatal("sync button missing")
+	}
+	if !strings.Contains(page, "Описать картинки") {
+		t.Fatal("describe button missing")
 	}
 }

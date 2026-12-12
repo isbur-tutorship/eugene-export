@@ -28,9 +28,17 @@ body {
 
 .top {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
 }
 
 .eyebrow {
@@ -131,6 +139,14 @@ button:disabled { opacity: 0.55; }
   height: auto;
   border-radius: 12px;
   background: #0e1411;
+}
+
+.caption {
+  margin: 6px 0 0;
+  color: var(--text);
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .absent {

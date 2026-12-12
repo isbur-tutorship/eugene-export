@@ -1,4 +1,4 @@
-const CACHE = "eugene-shell-v1";
+const CACHE = "eugene-shell-v2";
 const SHELL = ["/", "/app.css", "/app.js", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {

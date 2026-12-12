@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +14,14 @@ import (
 	_ "time/tzdata"
 )
 
-const placeholderHash = "YOUR_API_HASH"
+const (
+	placeholderHash         = "YOUR_API_HASH"
+	placeholderVisionKey    = "YOUR_API_KEY"
+	placeholderVisionModel  = "YOUR_MODEL"
+	defaultVisionPrompt     = "Опиши изображение кратко по-русски: что на нём изображено и какой текст виден."
+	defaultVisionMaxTokens  = 400
+	defaultVisionTimeoutSec = 90
+)
 
 // Proxy is an optional SOCKS5 dialer for MTProto.
 type Proxy struct {
@@ -38,6 +46,18 @@ type History struct {
 	FloodWaitMaxSeconds int `json:"flood_wait_max_seconds"`
 }
 
+// Vision is an optional OpenAI-compatible chat model used to describe images.
+// Descriptions stay off unless BaseURL, APIKey, and Model are all set to real values.
+type Vision struct {
+	BaseURL        string `json:"base_url"`
+	APIKey         string `json:"api_key"`
+	Model          string `json:"model"`
+	Prompt         string `json:"prompt"`
+	MaxTokens      int    `json:"max_tokens"`
+	TimeoutSeconds int    `json:"timeout_seconds"`
+	Detail         string `json:"detail"`
+}
+
 // Config is the process configuration. API credentials live here as placeholders
 // in the example file; do not commit a filled-in copy.
 type Config struct {
@@ -53,6 +73,9 @@ type Config struct {
 	Location      *time.Location
 	Schedule      Schedule
 	History       History
+	Vision        Vision
+
+	visionEnabled bool
 }
 
 type fileConfig struct {
@@ -67,6 +90,7 @@ type fileConfig struct {
 	Timezone      string    `json:"timezone"`
 	Schedule      *Schedule `json:"schedule"`
 	History       *History  `json:"history"`
+	Vision        *Vision   `json:"vision"`
 }
 
 // Load reads path and resolves relative session and database paths against the
@@ -110,6 +134,14 @@ func Load(path string) (Config, error) {
 	if file.History != nil {
 		cfg.History = *file.History
 	}
+	if file.Vision != nil {
+		cfg.Vision = *file.Vision
+	}
+	visionOn, err := cfg.Vision.prepare()
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.visionEnabled = visionOn
 	if cfg.ChatID == 0 {
 		return Config{}, fmt.Errorf("chat_id не задан")
 	}
@@ -154,6 +186,12 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
+// VisionEnabled reports whether image descriptions should call the model.
+// A config without vision, or with only the example placeholders, is disabled.
+func (c Config) VisionEnabled() bool {
+	return c.visionEnabled
+}
+
 // RequireAPI rejects missing credentials before any network call.
 func (c Config) RequireAPI() error {
 	if c.APIID <= 0 {
@@ -163,6 +201,51 @@ func (c Config) RequireAPI() error {
 		return fmt.Errorf("api_hash должен быть вашим ключом с https://my.telegram.org")
 	}
 	return nil
+}
+
+// prepare fills defaults and decides whether the model is configured.
+// All three of base_url, api_key, and model must be real values, or none of them.
+// Placeholders from config.example.json count as unset.
+func (v *Vision) prepare() (bool, error) {
+	v.BaseURL = strings.TrimSpace(v.BaseURL)
+	v.APIKey = strings.TrimSpace(v.APIKey)
+	v.Model = strings.TrimSpace(v.Model)
+	v.Prompt = strings.TrimSpace(v.Prompt)
+	v.Detail = strings.ToLower(strings.TrimSpace(v.Detail))
+	if v.Prompt == "" {
+		v.Prompt = defaultVisionPrompt
+	}
+	if v.MaxTokens == 0 {
+		v.MaxTokens = defaultVisionMaxTokens
+	}
+	if v.TimeoutSeconds == 0 {
+		v.TimeoutSeconds = defaultVisionTimeoutSec
+	}
+	baseSet := v.BaseURL != ""
+	keySet := v.APIKey != "" && v.APIKey != placeholderVisionKey
+	modelSet := v.Model != "" && v.Model != placeholderVisionModel
+	if !baseSet && !keySet && !modelSet {
+		return false, nil
+	}
+	if !baseSet || !keySet || !modelSet {
+		return false, fmt.Errorf("vision: укажите base_url, api_key и model — либо оставьте их пустыми, чтобы работать без описаний")
+	}
+	parsed, err := url.Parse(v.BaseURL)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return false, fmt.Errorf("vision.base_url: нужен адрес http или https")
+	}
+	if v.MaxTokens < 1 || v.MaxTokens > 4096 {
+		return false, fmt.Errorf("vision.max_tokens должен быть от 1 до 4096")
+	}
+	if v.TimeoutSeconds < 1 || v.TimeoutSeconds > 600 {
+		return false, fmt.Errorf("vision.timeout_seconds должен быть от 1 до 600")
+	}
+	switch v.Detail {
+	case "", "auto", "low", "high":
+	default:
+		return false, fmt.Errorf("vision.detail должен быть auto, low, high или пустым")
+	}
+	return true, nil
 }
 
 func loadLocation(name string) (*time.Location, error) {

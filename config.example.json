@@ -21,5 +21,14 @@
   "history": {
     "page_limit": 100,
     "flood_wait_max_seconds": 60
+  },
+  "vision": {
+    "base_url": "",
+    "api_key": "YOUR_API_KEY",
+    "model": "YOUR_MODEL",
+    "prompt": "Опиши изображение кратко по-русски: что на нём изображено и какой текст виден.",
+    "max_tokens": 400,
+    "timeout_seconds": 90,
+    "detail": ""
   }
 }

@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS media (
   size INTEGER NOT NULL,
   bytes BLOB NOT NULL,
   thumb BLOB,
-  thumb_mime TEXT NOT NULL DEFAULT ''
+  thumb_mime TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS attachments (
@@ -113,6 +114,8 @@ type Attachment struct {
 	Height       int
 	Absent       bool
 	AbsentReason string
+	// Description is copied from the shared media row. Empty means not described yet.
+	Description string
 }
 
 // Incoming is a message to insert or merge by chat id and message id.
@@ -212,11 +215,41 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	if _, err := db.Exec(`PRAGMA user_version = 1`); err != nil {
+	if err := migrate(db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	return &Store{db: db}, nil
+}
+
+const schemaVersion = 2
+
+// migrate brings a v0.1.0 database (user_version 1, media without description)
+// up to the current schema. Messages and image bytes are left in place.
+// A database newer than this program is refused so it is not rewritten.
+func migrate(db *sql.DB) error {
+	var version int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return err
+	}
+	if version > schemaVersion {
+		return fmt.Errorf("база новее этой программы (user_version %d)", version)
+	}
+	if version < schemaVersion {
+		var has int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('media') WHERE name = 'description'`).Scan(&has); err != nil {
+			return err
+		}
+		if has == 0 {
+			if _, err := db.Exec(`ALTER TABLE media ADD COLUMN description TEXT NOT NULL DEFAULT ''`); err != nil {
+				return fmt.Errorf("миграция описаний: %w", err)
+			}
+		}
+		if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Close closes the database.
@@ -502,6 +535,9 @@ LIMIT ? OFFSET ?`, limit, offset)
 	if err := arows.Err(); err != nil {
 		return nil, 0, err
 	}
+	if err := s.fillDescriptions(ctx, out); err != nil {
+		return nil, 0, err
+	}
 	return out, total, nil
 }
 
@@ -518,6 +554,57 @@ func (s *Store) Media(ctx context.Context, id int64) (string, []byte, error) {
 
 // ErrNotFound is returned when a media id does not exist.
 var ErrNotFound = errors.New("не найдено")
+
+// UndescribedImageIDs lists image blobs that do not yet have a description.
+// Non-images, including SVG, are skipped. Order is stable by id.
+func (s *Store) UndescribedImageIDs(ctx context.Context) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id FROM media
+WHERE TRIM(description) = ''
+  AND lower(mime) LIKE 'image/%'
+  AND lower(mime) NOT LIKE 'image/svg%'
+ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// MediaDescription reads the stored description. An empty string means none yet.
+func (s *Store) MediaDescription(ctx context.Context, id int64) (string, error) {
+	var desc string
+	err := s.db.QueryRowContext(ctx, `SELECT description FROM media WHERE id = ?`, id).Scan(&desc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return desc, err
+}
+
+// SetImageDescription stores text for one image only when it has none.
+// A second call does not replace an existing description. Empty text is ignored.
+func (s *Store) SetImageDescription(ctx context.Context, id int64, description string) (bool, error) {
+	description = strings.TrimSpace(description)
+	if id <= 0 || description == "" {
+		return false, nil
+	}
+	res, err := s.db.ExecContext(ctx, `
+UPDATE media SET description = ?
+WHERE id = ? AND TRIM(description) = ''`, description, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
 
 // Counts summarizes the archive without reading message text.
 func (s *Store) Counts(ctx context.Context) (Counts, error) {
@@ -642,7 +729,50 @@ func (s *Store) get(ctx context.Context, id int64) (Message, error) {
 		return Message{}, err
 	}
 	msg.Attachments = atts
-	return msg, nil
+	msgs := []Message{msg}
+	if err := s.fillDescriptions(ctx, msgs); err != nil {
+		return Message{}, err
+	}
+	return msgs[0], nil
+}
+
+func (s *Store) fillDescriptions(ctx context.Context, msgs []Message) error {
+	var ids []any
+	marks := make([]string, 0)
+	type ref struct{ mi, ai int }
+	index := map[int64][]ref{}
+	for mi := range msgs {
+		for ai := range msgs[mi].Attachments {
+			if msgs[mi].Attachments[ai].MediaID == nil {
+				continue
+			}
+			id := *msgs[mi].Attachments[ai].MediaID
+			if _, ok := index[id]; !ok {
+				ids = append(ids, id)
+				marks = append(marks, "?")
+			}
+			index[id] = append(index[id], ref{mi, ai})
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, description FROM media WHERE id IN (`+strings.Join(marks, ",")+`)`, ids...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var desc string
+		if err := rows.Scan(&id, &desc); err != nil {
+			return err
+		}
+		for _, r := range index[id] {
+			msgs[r.mi].Attachments[r.ai].Description = desc
+		}
+	}
+	return rows.Err()
 }
 
 type attQuerier interface {
