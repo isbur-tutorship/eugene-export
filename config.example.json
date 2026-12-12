@@ -1,0 +1,25 @@
+{
+  "api_id": 0,
+  "api_hash": "YOUR_API_HASH",
+  "session_path": "eugene.session.json",
+  "proxy": {
+    "enabled": false,
+    "host": "127.0.0.1",
+    "port": 1080,
+    "username": "",
+    "password": ""
+  },
+  "chat_id": 1,
+  "topic_top_msg_id": 0,
+  "http_addr": "127.0.0.1:8797",
+  "db_path": "eugene.sqlite",
+  "timezone": "Europe/Moscow",
+  "schedule": {
+    "hour": 9,
+    "minute": 0
+  },
+  "history": {
+    "page_limit": 100,
+    "flood_wait_max_seconds": 60
+  }
+}
