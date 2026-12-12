@@ -20,6 +20,7 @@ import (
 	"github.com/isbur-tutorship/eugene-export/internal/config"
 	"github.com/isbur-tutorship/eugene-export/internal/history"
 	"github.com/isbur-tutorship/eugene-export/internal/httpserver"
+	"github.com/isbur-tutorship/eugene-export/internal/siteexport"
 	"github.com/isbur-tutorship/eugene-export/internal/store"
 	"github.com/isbur-tutorship/eugene-export/internal/telegram"
 	"github.com/isbur-tutorship/eugene-export/internal/vision"
@@ -44,12 +45,15 @@ func run(args []string) int {
   eugene -config config.json login --phone +79990000000
   eugene -config config.json sync
   eugene -config config.json import /путь/к/экспорту
+  eugene -config config.json site /путь/к/каталогу
   eugene -config config.json serve
   eugene -config config.json status
 
 import принимает каталог Telegram Desktop (result.json и photos/), zip или сам result.json.
 Если в конфиге заданы vision.base_url, vision.api_key и vision.model, импорт ещё описывает картинки.
 Без этих полей и при ошибке сервера модели архив работает как раньше, без описаний.
+site пишет js/catalog.js, js/site.js и photos/ для статического сайта eugene.
+Для site модель обязательна. sync, import и serve без модели работают как раньше.
 Команды ничего не отправляют в Telegram. Сессия Telethon не подходит.
 login без --phone в терминале спрашивает номер; пустая строка оставляет вход по QR.
 `)
@@ -81,6 +85,13 @@ login без --phone в терминале спрашивает номер; пу
 		loginPhone = phone
 	case "import":
 		path, err := parseImportArgs(rest)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "eugene: %s\n", err)
+			return 2
+		}
+		importPath = path
+	case "site":
+		path, err := parseSiteArgs(rest)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "eugene: %s\n", err)
 			return 2
@@ -156,6 +167,32 @@ login без --phone в терминале спрашивает номер; пу
 			return 1
 		}
 		return 0
+	case "site":
+		if !cfg.VisionEnabled() {
+			fmt.Fprintf(os.Stderr, "eugene: %s\n", siteexport.ErrModelRequired)
+			return 1
+		}
+		st, err := store.Open(cfg.DBPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "eugene: %s\n", err)
+			return 1
+		}
+		defer st.Close()
+		svc := newService(cfg, st)
+		result, err := siteexport.Export(ctx, st, svc.Vision, siteexport.Options{
+			ChatID:   cfg.ChatID,
+			Location: cfg.Location,
+			Dir:      importPath,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "eugene: %s\n", err)
+			return 1
+		}
+		if err := printJSON(result); err != nil {
+			fmt.Fprintf(os.Stderr, "eugene: %s\n", err)
+			return 1
+		}
+		return 0
 	case "serve":
 		st, err := store.Open(cfg.DBPath)
 		if err != nil {
@@ -216,6 +253,21 @@ func parseImportArgs(args []string) (string, error) {
 	}
 	if fs.NArg() != 1 {
 		return "", fmt.Errorf("import: нужен один путь к каталогу, zip или result.json")
+	}
+	return fs.Arg(0), nil
+}
+
+func parseSiteArgs(args []string) (string, error) {
+	fs := flag.NewFlagSet("site", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	fs.Usage = func() {
+		fmt.Fprintf(os.Stderr, "site /путь/к/каталогу\n")
+	}
+	if err := fs.Parse(args); err != nil {
+		return "", err
+	}
+	if fs.NArg() != 1 {
+		return "", fmt.Errorf("site: нужен путь к каталогу статического сайта")
 	}
 	return fs.Arg(0), nil
 }
