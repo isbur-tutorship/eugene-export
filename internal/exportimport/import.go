@@ -12,11 +12,16 @@ import (
 
 // Report is the outcome of one import. It does not include message text.
 type Report struct {
-	ChatID   int64 `json:"chat_id"`
-	Seen     int   `json:"seen"`
-	Added    int   `json:"added"`
-	Attached int   `json:"attached"`
-	Absent   int   `json:"absent"`
+	ChatID         int64 `json:"chat_id"`
+	Seen           int   `json:"seen"`
+	Added          int   `json:"added"`
+	Attached       int   `json:"attached"`
+	Absent         int   `json:"absent"`
+	Described      int   `json:"described,omitempty"`
+	DescribeFailed int   `json:"describe_failed,omitempty"`
+	// TouchedMedia lists image rows written or already linked by this import.
+	// It is not part of the HTTP payload. The caller describes only these rows.
+	TouchedMedia []int64 `json:"-"`
 }
 
 // ImportPath reads a folder, a zip, or a result.json file into the archive.
@@ -120,6 +125,11 @@ func ImportDir(ctx context.Context, st *store.Store, expectedChatID int64, root 
 			report.Added++
 		}
 		report.Attached += res.Attached
+		for _, att := range res.Message.Attachments {
+			if att.MediaID != nil {
+				report.TouchedMedia = append(report.TouchedMedia, *att.MediaID)
+			}
+		}
 	}
 	return report, nil
 }

@@ -14,16 +14,19 @@ import (
 	"github.com/isbur-tutorship/eugene-export/internal/history"
 	"github.com/isbur-tutorship/eugene-export/internal/schedule"
 	"github.com/isbur-tutorship/eugene-export/internal/store"
+	"github.com/isbur-tutorship/eugene-export/internal/vision"
 )
 
-// ErrBusy is returned when a sync or import is already running in this process.
-var ErrBusy = errors.New("синхронизация уже выполняется")
+// ErrBusy is returned when a sync, import, or description pass is already running.
+var ErrBusy = errors.New("уже выполняется другая операция")
 
 // Service wires storage, the daily clock, and one sync function.
+// Sync does not call the vision model: a model failure must not break history sync.
 type Service struct {
-	Cfg   config.Config
-	Store *store.Store
-	Run   func(ctx context.Context) (history.Result, error)
+	Cfg    config.Config
+	Store  *store.Store
+	Vision *vision.Client
+	Run    func(ctx context.Context) (history.Result, error)
 
 	mu          sync.Mutex
 	running     bool
@@ -49,7 +52,7 @@ func (s *Service) SyncNow(ctx context.Context) (store.Run, history.Result, error
 	errText := ""
 	if runErr != nil {
 		status = "fail"
-		errText = PublicError(runErr)
+		errText = s.Public(runErr)
 		log.Printf("синхронизация: ошибка: %s", errText)
 	} else {
 		log.Printf("синхронизация: просмотрено %d, новых %d, изображений %d", result.Examined, result.Added, result.Attached)
@@ -69,10 +72,18 @@ func (s *Service) Import(ctx context.Context, path string) (exportimport.Report,
 	defer s.end()
 	report, err := exportimport.ImportPath(ctx, s.Store, s.Cfg.ChatID, path)
 	if err != nil {
-		log.Printf("импорт: %s", PublicError(err))
+		log.Printf("импорт: %s", s.Public(err))
 		return report, err
 	}
-	log.Printf("импорт: чат %d, просмотрено %d, новых %d, изображений %d, без файла %d", report.ChatID, report.Seen, report.Added, report.Attached, report.Absent)
+	if s.visionOn() {
+		stats := s.describeIDs(ctx, report.TouchedMedia)
+		report.Described = stats.Described
+		report.DescribeFailed = stats.Failed
+		log.Printf("импорт: чат %d, просмотрено %d, новых %d, изображений %d, без файла %d, описаний %d, ошибок описания %d",
+			report.ChatID, report.Seen, report.Added, report.Attached, report.Absent, report.Described, report.DescribeFailed)
+	} else {
+		log.Printf("импорт: чат %d, просмотрено %d, новых %d, изображений %d, без файла %d", report.ChatID, report.Seen, report.Added, report.Attached, report.Absent)
+	}
 	return report, nil
 }
 
@@ -146,6 +157,18 @@ func (s *Service) end() {
 }
 
 var secretRE = regexp.MustCompile(`(?i)(tg://\S+|socks5h?://\S+)`)
+
+// Public shortens an error and strips login URLs, proxy URLs, and the vision API key.
+func (s *Service) Public(err error) string {
+	if err == nil {
+		return ""
+	}
+	text := err.Error()
+	if s != nil {
+		text = vision.Redact(s.Cfg.Vision.APIKey, text)
+	}
+	return PublicError(errors.New(text))
+}
 
 // PublicError shortens an error and strips login URLs and proxy URLs.
 func PublicError(err error) string {

@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/isbur-tutorship/eugene-export/internal/config"
+)
 
 func TestParseLoginFlags(t *testing.T) {
 	phone, err := parseLoginFlags([]string{"--phone", "+79990001122"})
@@ -32,5 +36,20 @@ func TestParseImportArgs(t *testing.T) {
 	}
 	if _, err := parseImportArgs([]string{"a", "b"}); err == nil {
 		t.Fatal("extra")
+	}
+}
+
+func TestVisionStaysOffWithoutCredentials(t *testing.T) {
+	svc := newService(config.Config{}, nil)
+	if svc.Vision == nil || svc.Vision.Enabled() {
+		t.Fatal("empty vision config should stay off")
+	}
+	svc = newService(config.Config{Vision: config.Vision{
+		BaseURL: "http://127.0.0.1:9/v1",
+		APIKey:  "YOUR_API_KEY",
+		Model:   "YOUR_MODEL",
+	}}, nil)
+	if svc.Vision.Enabled() {
+		t.Fatal("example placeholders should stay off")
 	}
 }

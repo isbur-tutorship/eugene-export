@@ -22,6 +22,7 @@ import (
 	"github.com/isbur-tutorship/eugene-export/internal/httpserver"
 	"github.com/isbur-tutorship/eugene-export/internal/store"
 	"github.com/isbur-tutorship/eugene-export/internal/telegram"
+	"github.com/isbur-tutorship/eugene-export/internal/vision"
 	"github.com/isbur-tutorship/eugene-export/internal/web"
 )
 
@@ -47,6 +48,8 @@ func run(args []string) int {
   eugene -config config.json status
 
 import принимает каталог Telegram Desktop (result.json и photos/), zip или сам result.json.
+Если в конфиге заданы vision.base_url, vision.api_key и vision.model, импорт ещё описывает картинки.
+Без этих полей и при ошибке сервера модели архив работает как раньше, без описаний.
 Команды ничего не отправляют в Telegram. Сессия Telethon не подходит.
 login без --phone в терминале спрашивает номер; пустая строка оставляет вход по QR.
 `)
@@ -221,6 +224,15 @@ func newService(cfg config.Config, st *store.Store) *app.Service {
 	return &app.Service{
 		Cfg:   cfg,
 		Store: st,
+		Vision: vision.New(vision.Settings{
+			BaseURL:   cfg.Vision.BaseURL,
+			APIKey:    cfg.Vision.APIKey,
+			Model:     cfg.Vision.Model,
+			Prompt:    cfg.Vision.Prompt,
+			MaxTokens: cfg.Vision.MaxTokens,
+			Timeout:   time.Duration(cfg.Vision.TimeoutSeconds) * time.Second,
+			Detail:    cfg.Vision.Detail,
+		}),
 		Run: func(ctx context.Context) (history.Result, error) {
 			return telegram.RunSync(ctx, cfg, st)
 		},

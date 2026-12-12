@@ -31,7 +31,7 @@ func New(svc *app.Service, assets fs.FS) http.Handler {
 		offset := queryInt(r, "offset", 0)
 		rows, total, err := svc.Store.ListMessages(r.Context(), limit, offset)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, app.PublicError(err))
+			writeErr(w, http.StatusInternalServerError, svc.Public(err))
 			return
 		}
 		out := make([]app.MessageJSON, 0, len(rows))
@@ -51,7 +51,7 @@ func New(svc *app.Service, assets fs.FS) http.Handler {
 			return
 		}
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, app.PublicError(err))
+			writeErr(w, http.StatusInternalServerError, svc.Public(err))
 			return
 		}
 		w.Header().Set("Content-Type", safeMime(kind))
@@ -63,7 +63,7 @@ func New(svc *app.Service, assets fs.FS) http.Handler {
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
 		view, err := svc.Snapshot(r.Context())
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, app.PublicError(err))
+			writeErr(w, http.StatusInternalServerError, svc.Public(err))
 			return
 		}
 		writeJSON(w, http.StatusOK, view)
@@ -83,12 +83,12 @@ func New(svc *app.Service, assets fs.FS) http.Handler {
 			body["run"] = svc.PresentRun(run)
 		}
 		if errors.Is(err, telegram.ErrUnauthorized) {
-			body["error"] = app.PublicError(err)
+			body["error"] = svc.Public(err)
 			writeJSON(w, http.StatusUnauthorized, body)
 			return
 		}
 		if err != nil {
-			body["error"] = app.PublicError(err)
+			body["error"] = svc.Public(err)
 			writeJSON(w, http.StatusInternalServerError, body)
 			return
 		}
@@ -107,10 +107,22 @@ func New(svc *app.Service, assets fs.FS) http.Handler {
 			return
 		}
 		if err != nil {
-			writeErr(w, http.StatusBadRequest, app.PublicError(err))
+			writeErr(w, http.StatusBadRequest, svc.Public(err))
 			return
 		}
 		writeJSON(w, http.StatusOK, report)
+	})
+	mux.HandleFunc("POST /api/describe", func(w http.ResponseWriter, r *http.Request) {
+		stats, err := svc.DescribeMissing(r.Context())
+		if errors.Is(err, app.ErrBusy) {
+			writeErr(w, http.StatusConflict, err.Error())
+			return
+		}
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, svc.Public(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, stats)
 	})
 	fileServer := http.FileServer(http.FS(assets))
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

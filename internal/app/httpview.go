@@ -36,6 +36,7 @@ type AttachmentJSON struct {
 	Absent       bool   `json:"absent"`
 	AbsentReason string `json:"absent_reason,omitempty"`
 	MediaID      *int64 `json:"media_id,omitempty"`
+	Description  string `json:"description,omitempty"`
 }
 
 // RunJSON is one sync run.
@@ -51,13 +52,14 @@ type RunJSON struct {
 
 // StatusJSON is the status screen payload. It does not include message text.
 type StatusJSON struct {
-	SessionFile bool           `json:"session_file"`
-	SessionOK   bool           `json:"session_ok"`
-	SyncRunning bool           `json:"sync_running"`
-	Counts      CountsJSON     `json:"counts"`
-	LastRun     *RunJSON       `json:"last_run"`
-	Checkpoint  CheckpointJSON `json:"checkpoint"`
-	Schedule    ScheduleJSON   `json:"schedule"`
+	SessionFile   bool           `json:"session_file"`
+	SessionOK     bool           `json:"session_ok"`
+	SyncRunning   bool           `json:"sync_running"`
+	VisionEnabled bool           `json:"vision_enabled"`
+	Counts        CountsJSON     `json:"counts"`
+	LastRun       *RunJSON       `json:"last_run"`
+	Checkpoint    CheckpointJSON `json:"checkpoint"`
+	Schedule      ScheduleJSON   `json:"schedule"`
 }
 
 // CountsJSON groups archive rows.
@@ -106,6 +108,7 @@ func (s *Service) Present(msg store.Message) MessageJSON {
 			Kind: att.Kind, FileName: att.FileName, Mime: att.Mime, Size: att.Size,
 			Width: att.Width, Height: att.Height, Absent: att.Absent,
 			AbsentReason: att.AbsentReason, MediaID: att.MediaID,
+			Description: att.Description,
 		})
 	}
 	return out
@@ -156,11 +159,12 @@ func (s *Service) Snapshot(ctx context.Context) (StatusJSON, error) {
 	}
 	next := schedule.Next(now, loc, s.Cfg.Schedule.Hour, s.Cfg.Schedule.Minute, lastDay)
 	view := StatusJSON{
-		SessionFile: SessionFile(s.Cfg.SessionPath),
-		SessionOK:   sessionOK == "1",
-		SyncRunning: s.Running(),
-		Counts:      CountsJSON{Messages: counts.Messages, Media: counts.Media, Absent: counts.Absent},
-		Checkpoint:  CheckpointJSON{MessageID: state.Boundary, HistoryComplete: state.HistoryComplete},
+		SessionFile:   SessionFile(s.Cfg.SessionPath),
+		SessionOK:     sessionOK == "1",
+		SyncRunning:   s.Running(),
+		VisionEnabled: s.visionOn(),
+		Counts:        CountsJSON{Messages: counts.Messages, Media: counts.Media, Absent: counts.Absent},
+		Checkpoint:    CheckpointJSON{MessageID: state.Boundary, HistoryComplete: state.HistoryComplete},
 		Schedule: ScheduleJSON{
 			Timezone:        s.Cfg.Timezone,
 			Hour:            s.Cfg.Schedule.Hour,
