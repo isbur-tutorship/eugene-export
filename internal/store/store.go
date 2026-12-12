@@ -552,6 +552,16 @@ func (s *Store) Media(ctx context.Context, id int64) (string, []byte, error) {
 	return mime, body, err
 }
 
+// ImageBytes returns the original file and its thumbnail.
+// Thumb is nil when the row has none. A missing id returns ErrNotFound.
+func (s *Store) ImageBytes(ctx context.Context, id int64) (mime string, body, thumb []byte, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT mime, bytes, thumb FROM media WHERE id = ?`, id).Scan(&mime, &body, &thumb)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil, nil, ErrNotFound
+	}
+	return mime, body, thumb, err
+}
+
 // ErrNotFound is returned when a media id does not exist.
 var ErrNotFound = errors.New("не найдено")
 

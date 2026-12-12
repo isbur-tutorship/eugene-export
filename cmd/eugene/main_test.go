@@ -26,6 +26,19 @@ func TestParseLoginFlags(t *testing.T) {
 	}
 }
 
+func TestParseSiteArgs(t *testing.T) {
+	path, err := parseSiteArgs([]string{"/tmp/site"})
+	if err != nil || path != "/tmp/site" {
+		t.Fatalf("%q %v", path, err)
+	}
+	if _, err := parseSiteArgs(nil); err == nil {
+		t.Fatal("missing path")
+	}
+	if _, err := parseSiteArgs([]string{"a", "b"}); err == nil {
+		t.Fatal("extra")
+	}
+}
+
 func TestParseImportArgs(t *testing.T) {
 	path, err := parseImportArgs([]string{"/tmp/export"})
 	if err != nil || path != "/tmp/export" {

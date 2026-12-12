@@ -96,7 +96,36 @@ func (c *Client) Describe(ctx context.Context, mime string, image []byte) (strin
 	if len(image) == 0 {
 		return "", errors.New("пустой файл изображения")
 	}
-	payload, err := c.requestBody(mime, image)
+	return c.complete(ctx, c.settings.Prompt, mime, image, c.settings.MaxTokens, maxDescription)
+}
+
+// Complete sends a custom prompt. image may be empty for a text-only call.
+// maxTokens is capped at 4096; zero uses the client's configured limit.
+// The returned text is not clipped to the short description length.
+// The API key is removed from errors and from the returned text.
+func (c *Client) Complete(ctx context.Context, prompt, mime string, image []byte, maxTokens int) (string, error) {
+	if !c.Enabled() {
+		return "", errors.New("модель не настроена")
+	}
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return "", errors.New("пустой запрос к модели")
+	}
+	if maxTokens <= 0 {
+		maxTokens = c.settings.MaxTokens
+	}
+	if maxTokens > 4096 {
+		maxTokens = 4096
+	}
+	text, err := c.complete(ctx, prompt, mime, image, maxTokens, 1<<16)
+	if err != nil {
+		return "", err
+	}
+	return Redact(c.settings.APIKey, text), nil
+}
+
+func (c *Client) complete(ctx context.Context, prompt, mime string, image []byte, maxTokens, textLimit int) (string, error) {
+	payload, err := c.requestBody(prompt, mime, image, maxTokens)
 	if err != nil {
 		return "", c.redactErr(err)
 	}
@@ -120,7 +149,7 @@ func (c *Client) Describe(ctx context.Context, mime string, image []byte) (strin
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", c.redactErr(fmt.Errorf("модель: HTTP %d: %s", resp.StatusCode, clip(string(body), 300)))
 	}
-	text, err := parseChatText(body)
+	text, err := parseChatText(body, textLimit)
 	if err != nil {
 		return "", c.redactErr(err)
 	}
@@ -135,29 +164,32 @@ func (c *Client) endpoint() string {
 	return base + "/chat/completions"
 }
 
-func (c *Client) requestBody(mime string, image []byte) ([]byte, error) {
-	mime = strings.TrimSpace(strings.Split(mime, ";")[0])
-	if mime == "" {
-		mime = "application/octet-stream"
+func (c *Client) requestBody(prompt, mime string, image []byte, maxTokens int) ([]byte, error) {
+	content := []any{
+		map[string]any{"type": "text", "text": prompt},
 	}
-	imageURL := map[string]string{
-		"url": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(image),
-	}
-	if c.settings.Detail != "" {
-		imageURL["detail"] = c.settings.Detail
+	if len(image) > 0 {
+		mime = strings.TrimSpace(strings.Split(mime, ";")[0])
+		if mime == "" {
+			mime = "application/octet-stream"
+		}
+		imageURL := map[string]string{
+			"url": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(image),
+		}
+		if c.settings.Detail != "" {
+			imageURL["detail"] = c.settings.Detail
+		}
+		content = append(content, map[string]any{"type": "image_url", "image_url": imageURL})
 	}
 	payload := map[string]any{
 		"model": c.settings.Model,
 		"messages": []any{
 			map[string]any{
-				"role": "user",
-				"content": []any{
-					map[string]any{"type": "text", "text": c.settings.Prompt},
-					map[string]any{"type": "image_url", "image_url": imageURL},
-				},
+				"role":    "user",
+				"content": content,
 			},
 		},
-		"max_tokens": c.settings.MaxTokens,
+		"max_tokens": maxTokens,
 	}
 	return json.Marshal(payload)
 }
@@ -193,7 +225,7 @@ type contentPart struct {
 	Text string `json:"text"`
 }
 
-func parseChatText(body []byte) (string, error) {
+func parseChatText(body []byte, textLimit int) (string, error) {
 	var parsed chatResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return "", fmt.Errorf("модель: непригодный ответ")
@@ -212,8 +244,8 @@ func parseChatText(body []byte) (string, error) {
 	if text == "" {
 		return "", errors.New("модель: пустое описание")
 	}
-	if utf8.RuneCountInString(text) > maxDescription {
-		text = string([]rune(text)[:maxDescription])
+	if textLimit > 0 && utf8.RuneCountInString(text) > textLimit {
+		text = string([]rune(text)[:textLimit])
 	}
 	return text, nil
 }
